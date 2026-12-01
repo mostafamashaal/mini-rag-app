@@ -166,7 +166,7 @@ services:
       test: ["CMD", "redis-cli", "ping"]
       timeout: 20s
       retries: 5
-    command: ["redis-server", "--appendonly", "yes", "--requirepass", " ${REDIS_PASSWORD:-minirag_redis_123}"]
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$${REDIS_PASSWORD}\""]
 
 networks:
   backend:
