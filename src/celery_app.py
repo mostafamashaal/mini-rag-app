@@ -1,4 +1,5 @@
 from celery import Celery
+from pytz import UTC, timezone
 from helpers.config import get_settings
 
 from stores.llm.LLMProviderFactory import LLMProviderFactory
@@ -55,6 +56,7 @@ celery_app = Celery(
         "tasks.file_processing",
         "tasks.data_indexing",
         "tasks.process_workflow",
+        "tasks.maintenance",
     ]
 )
 
@@ -89,7 +91,19 @@ celery_app.conf.update(
         "tasks.file_processing.process_project_files": {"queue": "file_processing"},
         "tasks.data_indexing.index_data_content": {"queue": "data_indexing"},
         "tasks.process_workflow.process_and_push_workflow": {"queue": "file_processing"},
-    }
+        "tasks.maintenance.clean_celery_executions_table": {"queue": "default"},
+    },
+
+    beat_schedule={
+        'cleanup-old-task-records': {
+            'task': "tasks.maintenance.clean_celery_executions_table",
+            'schedule': 86400,
+            'args': ()
+        }
+    },
+
+    timezone='UTC',
+
 )
 
 celery_app.conf.task_default_queue = "default"
