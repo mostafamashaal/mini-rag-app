@@ -19,4 +19,5 @@ class ResponseSignal(Enum):
     VECTORDB_SEARCH_SUCCESS = "vectordb_search_success"
     RAG_ANSWER_ERROR = "rag answer error"
     RAG_ANSWER_SUCCESS = "rag answer success"
+    DATA_PUSH_TASK_READY= "data_push_task_ready"
     
