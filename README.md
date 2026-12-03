@@ -80,10 +80,39 @@ $ cd docker
 $ sudo docker compose up -d
 ```
 
+## Access Services
+
+- **FastAPI**: http://localhost:8000
+- **Flower Dashboard**: http://localhost:5555 (admin/password from env)
+- **Grafana**: http://localhost:3000
+- **Prometheus**: http://localhost:9090
+
 ## Run the FastAPI server
 
 ```bash
 $ uvicorn main:app --reload --host 0.0.0.0 --port 5000
+```
+
+## Celery (Development Mode)
+
+For development, you can run Celery services manually instead of using Docker:
+
+To Run the **Celery worker**, you need to run the following command in a separate terminal:
+
+```bash
+$ python -m celery -A celery_app worker --queues=default,file_processing,data_indexing --loglevel=info
+```
+
+To run the **Beat scheduler**, you can run the following command in a separate terminal:
+
+```bash
+$ python -m celery -A celery_app beat --loglevel=info
+```
+
+To Run **Flower Dashboard**, you can run the following command in a separate terminal:
+
+```bash
+$ python -m celery -A celery_app flower --conf=flowerconfig.py
 ```
 
 ## POSTMAN Collection
