@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
                 retry_kwargs={'max_retries': 3, 'countdown': 60})
 def process_project_files(self, project_id: int, file_id: int, chunk_size: int, overlap_size: int, do_reset: int):
 
-    asyncio.run(
+    return asyncio.run(
         _process_project_files(self, project_id, file_id, chunk_size, overlap_size, do_reset)
     )
 
@@ -33,7 +33,7 @@ async def _process_project_files(task_instance, project_id: int, file_id: int, c
         vector_db_provider_factory,generation_client,
         embedding_client, vectordb_client, template_parser) = await get_setup_utils()
 
-        logger.info(f"Getting setup utils for task: {task_instance.id}")
+        logger.info(f"Getting setup utils for task: {task_instance.request.id}")
 
         project_model = await ProjectModel.create_instance(
             db_client = db_client
@@ -157,16 +157,18 @@ async def _process_project_files(task_instance, project_id: int, file_id: int, c
         task_instance.update_state(
             state="SUCCESS",
             meta={
-                "signal": ResponseSignal.NO_FILES_ERROR.value,
+                "signal": ResponseSignal.FILE_PROCESSING_SUCCESS.value,
             }
         )
 
-        logger.warn(f"inserted_chunks: {no_records}")
+        logger.warning(f"inserted_chunks: {no_records}")
         
         return {
                     "signal": ResponseSignal.FILE_PROCESSING_SUCCESS.value,
                     "inserted_chunks": no_records,
                     "processed_files": no_files,
+                    "project_id": project_id,
+                    "do_reset": do_reset,
                 }
     
     except Exception as e:
