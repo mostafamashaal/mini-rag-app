@@ -38,7 +38,7 @@ services:
         condition: service_healthy
     env_file:
       - ./env/.env.app
-    command: ["python", "-m", "celery", "-A", "celery_app", "worker", "--queues=default,file_processing,data_indexing", "--loglevel=True"]
+    command: ["python", "-m", "celery", "-A", "celery_app", "worker", "--queues=default,file_processing,data_indexing", "--loglevel=info"]
   
 # Celery Beat Scheduler
   celery-beat:
@@ -77,7 +77,7 @@ services:
       - celery-worker
     env_file:
       - ./env/.env.app
-    command: ["python", "-m", "celery", "-A", "celery_app", "flower", "--conf=flowerconfig.py"]
+    command: ["python", "-m", "celery", "-A", "celery_app", "flower", "--conf=flower-config.py"]
 
 # Nginx Service
   nginx:
