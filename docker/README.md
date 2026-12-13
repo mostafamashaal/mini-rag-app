@@ -4,7 +4,12 @@ This directory contains the Docker setup for the MiniRAG application, including 
 
 ## Services
 
-- **FastAPI Application**: Main application running on Uvicorn
+- **FastAPI Application**: Main application running on Uvicorn (runs the Alembic migrations on startup)
+- **Celery Worker**: Executes background tasks (file processing, data indexing)
+- **Celery Beat**: Scheduler for periodic tasks
+- **Flower**: Celery monitoring dashboard (basic auth, configured in `src/flower-config.py`)
+- **RabbitMQ**: Message broker for Celery
+- **Redis**: Celery results backend
 - **Nginx**: Web server for serving the FastAPI application
 - **PostgreSQL (pgvector)**: Vector-enabled database for storing embeddings
 - **Postgres-Exporter**: Exports PostgreSQL metrics for Prometheus
@@ -17,56 +22,59 @@ This directory contains the Docker setup for the MiniRAG application, including 
 
 ### 1. Set up environment files
 
-Create your environment files from the examples:
+From the repository root, create the real files from the examples:
 
 ```bash
-# Create all required .env files from examples
 cd docker/env
 cp .env.example.app .env.app
 cp .env.example.postgres .env.postgres
 cp .env.example.grafana .env.grafana
 cp .env.example.postgres-exporter .env.postgres-exporter
+cp .env.example.rabbitmq .env.rabbitmq
+cp .env.example.redis .env.redis
+cd ../..
 
-# Setup the Alembic configuration for the FastAPI application
-cd ..
-cd docker/minirag
-cp alembic.example.ini alembic.ini
+# Alembic configuration (copied into the FastAPI image at build time)
+cp docker/minirag/alembic.example.ini docker/minirag/alembic.ini
+```
+
+Then edit the values. They must be consistent across files:
+
+- RabbitMQ user / password / vhost in `.env.rabbitmq` must match the Celery broker URL in `.env.app`.
+- `REDIS_PASSWORD` in `.env.redis` must match the Celery results backend URL in `.env.app`.
+- PostgreSQL user / password / database in `.env.postgres` must match `.env.app` and `sqlalchemy.url` in `docker/minirag/alembic.ini` (use host `pgvector` and port `5432`, not `localhost`).
+
+All these files are git-ignored. Never commit them.
 
 ### 2. Start the services
 
+Every application container (fastapi, celery-worker, celery-beat, flower) runs `alembic upgrade head` on startup. On a fresh database, start FastAPI first so it applies the migrations alone:
+
 ```bash
 cd docker
-docker compose up --build -d
+docker compose up -d --build pgvector fastapi
+docker compose logs fastapi --tail 50   # wait for the migrations to finish without errors
+docker compose up -d --build            # start the rest of the services
+docker compose ps
 ```
 
-To start only specific services:
+The code is baked into the Docker image, so after changing any code or migration run `docker compose up -d --build` again.
+
+If you need to stop everything (data is kept):
 
 ```bash
-docker compose up -d fastapi nginx pgvector qdrant
+docker compose stop
 ```
 
-If you encounter connection issues, you may want to start the database services first and let them initialize before starting the application:
-
-```bash
-# Start databases first
-docker compose up -d pgvector qdrant postgres-exporter
-# Wait for databases to be healthy
-sleep 30
-# Start the application services
-docker compose up fastapi nginx prometheus grafana node-exporter --build -d
-```
-
-In case deleting all containers and volumes is necessary, you can run:
-
-```bash
-docker compose down -v --remove-orphans
-```
+`docker compose down -v` also deletes all volumes (database, RabbitMQ, Redis data). Do not use it unless you really want to wipe everything.
 
 ### 3. Access the services
 
 - FastAPI Application: http://localhost:8000
 - FastAPI Documentation: http://localhost:8000/docs
 - Nginx (serving FastAPI): http://localhost
+- Flower (Celery dashboard): http://localhost:5555
+- RabbitMQ Management UI: http://localhost:15672
 - Prometheus: http://localhost:9090
 - Grafana: http://localhost:3000
 - Qdrant UI: http://localhost:6333/dashboard
@@ -195,3 +203,13 @@ If you see connection errors when starting the services:
    docker compose logs --tail=100 fastapi
    docker compose logs --tail=100 pgvector
    ```
+
+### Celery and migrations issues
+
+1. **`celery-worker` keeps restarting with `Invalid value for '-l' / '--loglevel'`**: the worker command must use a valid level, for example `--loglevel=info`.
+
+2. **Migration fails with `index "collection_..._vector_idx" does not exist`**: the vector collection tables (`collection_<dim>_<id>`) are created at runtime by the application, not by Alembic. When generating a migration with `alembic revision --autogenerate`, always review the file and delete any `drop_table` / `drop_index` operations on `collection_*` tables, otherwise they will fail on a fresh database or delete real data.
+
+3. **Flower is not protected / ignores its config**: check that the `--conf` file name in `docker-compose.yml` matches the real file (`src/flower-config.py`).
+
+4. **`permission denied` on the Docker socket**: run the commands with `sudo`, or add your user to the `docker` group.
