@@ -5,6 +5,11 @@ on:
     branches:
       - main
 
+# never run two deployments at the same time
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -16,6 +21,7 @@ jobs:
           host: ${{ secrets.SSH_MAIN_HOST_IP }}
           username: github_user
           key: ${{ secrets.SSH_MAIN_PRIVATE_KEY }}
+          command_timeout: 20m
           script: |
             set -e
 
@@ -33,18 +39,32 @@ jobs:
             echo "Checking containers..."
             docker compose ps
 
-            echo "Waiting for Nginx..."
-            for i in {1..12}; do
+            echo "Waiting for the application..."
+            ok=0
+            for i in $(seq 1 12); do
               if curl -fsS http://127.0.0.1/docs > /dev/null; then
-                echo "Application HTTP endpoint is responding."
-                exit 0
+                ok=1
+                break
               fi
-
-              echo "Application not ready. Retrying in 5 seconds..."
+              echo "Application not ready ($i/12). Retrying in 5 seconds..."
               sleep 5
             done
 
-            echo "Deployment health check failed."
-            docker compose ps
-            docker compose logs --tail=100
-            exit 1
+            if [ "$ok" -ne 1 ]; then
+              echo "Deployment health check failed."
+              docker compose ps
+              docker compose logs --tail=100
+              exit 1
+            fi
+
+            # celery worker and beat are not covered by the HTTP check
+            sleep 10
+            if docker compose ps | grep -qi "restarting"; then
+              echo "A container is restarting."
+              docker compose ps
+              docker compose logs --tail=100
+              exit 1
+            fi
+
+            docker image prune -f
+            echo "Deployment finished successfully."
