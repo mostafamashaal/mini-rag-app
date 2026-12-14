@@ -7,27 +7,44 @@ on:
 
 jobs:
   deploy:
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
 
     steps:
-      - name: Deploy
-        run: |
-          cd /home/github_user/workspace/mini-rag-app.org
-          git checkout main
-          git pull
-          sudo systemctl restart minirag.service
-          echo "Waiting...."
-          sleep 20
-          for i in {1..6}; do
-            if ss -tuln | grep -qE ':80\s'; then
-              echo "Port 80 is now active."
-              break
-            else
-              echo "Port 80 not ready yet. Retrying in 5 seconds..."
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1.2.5
+        with:
+          host: ${{ secrets.SSH_MAIN_HOST_IP }}
+          username: github_user
+          key: ${{ secrets.SSH_MAIN_PRIVATE_KEY }}
+          script: |
+            set -e
+
+            cd /home/github_user/workspace/mini-rag-app.org
+
+            echo "Pulling latest code..."
+            git checkout main
+            git pull --ff-only origin main
+
+            cd docker
+
+            echo "Building images and deploying..."
+            docker compose up -d --build
+
+            echo "Checking containers..."
+            docker compose ps
+
+            echo "Waiting for Nginx..."
+            for i in {1..12}; do
+              if curl -fsS http://127.0.0.1/ > /dev/null; then
+                echo "Application HTTP endpoint is responding."
+                exit 0
+              fi
+
+              echo "Application not ready. Retrying in 5 seconds..."
               sleep 5
-            fi
-          done
-          if ! ss -tuln | grep -qE ':80\s'; then
-            echo "Service failed to start on port 80"
+            done
+
+            echo "Deployment health check failed."
+            docker compose ps
+            docker compose logs --tail=100
             exit 1
-          fi
