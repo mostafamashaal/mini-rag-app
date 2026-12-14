@@ -17,6 +17,7 @@ This directory contains the Docker setup for the MiniRAG application, including 
 - **Prometheus**: Metrics collection
 - **Grafana**: Visualization dashboard for metrics
 - **Node-Exporter**: System metrics collection
+- **Migrate**: One-shot service that applies the Alembic migrations before the application services start
 
 ## Setup Instructions
 
@@ -48,14 +49,18 @@ All these files are git-ignored. Never commit them.
 
 ### 2. Start the services
 
-Every application container (fastapi, celery-worker, celery-beat, flower) runs `alembic upgrade head` on startup. On a fresh database, start FastAPI first so it applies the migrations alone:
-
 ```bash
 cd docker
-docker compose up -d --build pgvector fastapi
-docker compose logs fastapi --tail 50   # wait for the migrations to finish without errors
-docker compose up -d --build            # start the rest of the services
-docker compose ps
+docker compose up -d --build
+docker compose ps -a
+```
+
+Database migrations are handled by a dedicated one-shot service, `migrate` (container `minirag-migrate`). It runs `alembic upgrade head` once and exits with code 0. `fastapi`, `celery-worker` and `celery-beat` start only after it finishes successfully (`depends_on` with `condition: service_completed_successfully`), so migrations never run concurrently. The container entrypoint does not run migrations.
+
+To see the migration logs:
+
+```bash
+docker compose logs migrate
 ```
 
 The code is baked into the Docker image, so after changing any code or migration run `docker compose up -d --build` again.
@@ -163,10 +168,27 @@ https://grafana.com/grafana/dashboards/24603-qdrant-prometheus-metrics-only-by-d
 
 https://grafana.com/grafana/dashboards/12485-postgresql-exporter/
 
-
 ## Development Workflow
 
 The FastAPI application is configured with hot-reloading. Any changes to the code in the `src/` directory will automatically reload the application.
+
+## CI/CD (GitHub Actions)
+
+Every push to `main` triggers `.github/workflows/deploy.yml`. It connects to the server over SSH, pulls the latest code (`git pull --ff-only`), runs `docker compose up -d --build`, then checks that `http://127.0.0.1/docs` answers and that no container is stuck restarting. Only one deployment runs at a time.
+
+Required repository secrets:
+
+- `SSH_MAIN_HOST_IP`: public IP of the server
+- `SSH_MAIN_PRIVATE_KEY`: private key of a dedicated deploy key (its public key must be in `~/.ssh/authorized_keys` of `github_user`)
+
+Server requirements:
+
+- `github_user` must be in the `docker` group: `sudo usermod -aG docker github_user`
+- Port 22 must be reachable from GitHub runners (their IPs change).
+
+## Start on boot
+
+All services use `restart: always`, so Docker brings them back after a reboot as long as `docker.service` is enabled (`sudo systemctl enable docker`). An optional systemd unit that runs `docker compose up -d` can be used so that the `migrate` dependency is honored at boot.
 
 ## Troubleshooting
 
@@ -213,3 +235,5 @@ If you see connection errors when starting the services:
 3. **Flower is not protected / ignores its config**: check that the `--conf` file name in `docker-compose.yml` matches the real file (`src/flower-config.py`).
 
 4. **`permission denied` on the Docker socket**: run the commands with `sudo`, or add your user to the `docker` group.
+
+5. **Application services do not start after a deployment**: check the one-shot migration service with `docker compose logs migrate`. If `minirag-migrate` exited with a non-zero code, `fastapi`, `celery-worker` and `celery-beat` will not start until the migration is fixed.
